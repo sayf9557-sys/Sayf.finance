@@ -1,0 +1,259 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sayf.finance — инвесторы и общий оборот</title><style>
+:root{font-family:system-ui,-apple-system,Arial;color:#183d34;background:#f3f7f5}*{box-sizing:border-box}body{margin:0}header{background:#125542;color:white;padding:18px 16px;display:flex;align-items:center;justify-content:space-between}h1{font-size:22px;margin:0}small{opacity:.8}main{max-width:1000px;margin:auto;padding:15px}nav{display:flex;gap:8px;overflow:auto;padding:12px 0}button{border:0;background:#14614b;color:white;border-radius:10px;padding:11px 14px;font-size:14px;cursor:pointer}nav button{white-space:nowrap;background:#e2eee9;color:#125542}nav button.active{background:#125542;color:white}.panel,.tile{background:white;border-radius:14px;padding:16px;margin-bottom:12px;box-shadow:0 2px 12px #183d3410}.tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.tile{margin:0}.tile strong{display:block;font-size:22px;margin-top:8px}.muted{color:#65776e;font-size:13px}input,select,textarea{width:100%;padding:12px;border:1px solid #cddbd5;border-radius:9px;font:inherit;background:white}label{display:block;font-size:13px;margin:10px 0 5px}form{display:grid;gap:4px}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.row>*{flex:1}.hide{display:none!important}.item{border-bottom:1px solid #e4ece8;padding:12px 0}.item:last-child{border:0}.danger{color:#a73535}.success{color:#137a54}h2{font-size:19px}#message{padding:10px;border-radius:9px;margin:8px 0}#message:empty{display:none}.tablewrap{overflow:auto}table{border-collapse:collapse;width:100%;font-size:13px}td,th{border-bottom:1px solid #e3ebe6;padding:10px;text-align:left;white-space:nowrap}th{color:#667970}button.secondary{background:#e2eee9;color:#125542}button:disabled{opacity:.45}#logout{background:#ffffff30}#auth{max-width:420px;margin:8vh auto}.empty{padding:25px;color:#74867c;text-align:center}@media(min-width:700px){.tiles{grid-template-columns:repeat(4,1fr)}form.two{grid-template-columns:1fr 1fr}form.two button,form.two .full{grid-column:1/-1}}
+</style></head><body>
+<header><div><h1>Sayf.finance</h1><small>Торговля • исламская рассрочка</small></div><button id="logout" class="hide">Выйти</button></header>
+<main><div id="message"></div><section id="auth" class="panel"><h2>Вход для сотрудников</h2><form id="login" onsubmit="document.getElementById('message').textContent='Программа входа не загрузилась. Обновите страницу и попробуйте снова.';return false;"><label>Email</label><input id="email" type="email" required autocomplete="username"><label>Пароль</label><input id="password" type="password" required autocomplete="current-password"><button>Войти</button></form><div class="row" style="margin-top:10px"><button type="button" class="secondary" id="resetPassword">Забыли пароль?</button><button type="button" class="secondary" id="checkConnection">Проверить соединение</button></div><p class="muted">Учётные записи создаются администратором в Supabase. Публичная регистрация отключена в интерфейсе.</p></section>
+<section id="newPasswordSection" class="panel hide" style="max-width:420px;margin:8vh auto"><h2>Создайте новый пароль</h2><form id="passwordUpdate"><label>Новый пароль (от 8 символов)</label><input id="newPassword" type="password" required minlength="8" autocomplete="new-password"><button>Сохранить пароль</button></form></section>
+<section id="app" class="hide"><div class="row"><span id="who" class="muted"></span><button class="secondary" id="refresh">Обновить</button></div><nav id="tabs"></nav><section id="dashboard"><div class="tiles" id="tiles"></div><div class="panel"><h2>Платежи с просрочкой</h2><div id="overdue"></div></div><div class="panel"><h2>Предстоящие платежи (30 дней)</h2><div id="upcoming"></div></div></section><section id="content" class="hide"></section></section></main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script><script>
+const URL='https://dbbpsrsmxmtsixdxcuns.supabase.co',KEY='sb_publishable_tYl-KDB37gCB2QBwlBIyBA_E3Zo-3nh';
+let sb=window.supabase?.createClient?.(URL,KEY);const $=id=>document.getElementById(id);let session=null,role='',data={},tab='dashboard';
+const sections={dashboard:'Главная',customers:'Покупатели',products:'Товары',sales:'Продажи',installments:'График',payments:'Платежи',investors:'Инвесторы',investor_transactions:'Операции: отдельные товары',investor_deals:'Отдельные товары',investment_pools:'Общий оборот',expenses:'Расходы',reports:'Отчёт'};
+const fmt=n=>new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).format(Number(n||0))+' ₽';const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const today=()=>new Date().toLocaleDateString('en-CA');const month=()=>today().slice(0,7);const num=n=>Number(n||0);
+function msg(t,error=false){$('message').textContent=t;$('message').style.background=error?'#ffe9e9':'#dff3e8';$('message').style.color=error?'#9c2828':'#145542';}function clearMsg(){$('message').textContent=''}
+async function load(){clearMsg();const names=['customers','products','sales','installments','payments','investors','investor_transactions','investor_deals','investment_pools','pool_cashflows','pool_months','expenses'];try{const responses=await Promise.all(names.map(name=>sb.from(name).select('*').limit(2000)));for(let i=0;i<names.length;i++){const {data:rows,error}=responses[i];if(error)throw new Error(names[i]+': '+error.message);data[names[i]]=rows||[]}render()}catch(e){msg('Ошибка загрузки: '+e.message,true)}}
+function sum(a,key){return a.reduce((x,v)=>x+num(v[key]),0)}function nameOf(type,id){const r=(data[type]||[]).find(x=>x.id===id);return r?.full_name||r?.name||'—'}
+function paid(sale){return num(sale.initial_payment)+sum((data.payments||[]).filter(p=>p.sale_id===sale.id),'amount')}
+function remaining(sale){return Math.max(0,num(sale.fixed_total)-paid(sale))}
+function schedule(){return (data.installments||[]).map(i=>{const s=(data.sales||[]).find(s=>s.id===i.sale_id);if(!s)return {...i,remaining:num(i.amount)};const previous=(data.installments||[]).filter(x=>x.sale_id===i.sale_id&&(x.due_date<i.due_date||(x.due_date===i.due_date&&x.id<i.id))).reduce((v,x)=>v+num(x.amount),0);const applied=Math.max(0,paid(s)-num(s.initial_payment)-previous);return {...i,remaining:Math.max(0,num(i.amount)-applied),customer:nameOf('customers',s.customer_id)}})}
+function render(){const tabs=$('tabs');tabs.innerHTML=Object.entries(sections).filter(([k])=>(role==='owner'||!['investors','investor_transactions','investor_deals','investment_pools'].includes(k))).map(([k,v])=>`<button data-tab="${k}" class="${tab===k?'active':''}">${v}</button>`).join('');tabs.querySelectorAll('button').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;render()});$('dashboard').classList.toggle('hide',tab!=='dashboard');$('content').classList.toggle('hide',tab==='dashboard');if(tab==='dashboard')dashboard();else if(tab==='reports')reports();else if(tab==='investor_deals')investorDeals();else if(tab==='investment_pools')poolPage();else listing(tab)}
+function dashboard(){const debts=sum((data.sales||[]).filter(s=>s.sale_type==='installment').map(s=>({value:remaining(s)})),'value');const sched=schedule(),late=sched.filter(x=>x.due_date<today()&&x.remaining>0),future=sched.filter(x=>x.due_date>=today()&&x.due_date<=addDays(30)&&x.remaining>0);const monthly=sum((data.payments||[]).filter(x=>x.paid_at?.slice(0,7)===month()),'amount')+sum((data.sales||[]).filter(x=>x.sold_at?.slice(0,7)===month()),'initial_payment');const expenses=sum((data.expenses||[]).filter(x=>x.spent_at?.slice(0,7)===month()),'amount');const investments=sum((data.investor_transactions||[]).filter(x=>x.transaction_type==='contribution'),'amount')-sum((data.investor_transactions||[]).filter(x=>x.transaction_type==='return'),'amount')+sum((data.pool_cashflows||[]).filter(x=>x.investor_id&&x.entry_type==='capital_in'),'amount')-sum((data.pool_cashflows||[]).filter(x=>x.investor_id&&x.entry_type==='capital_out'),'amount');$('tiles').innerHTML=[['Долги покупателей',fmt(debts)],['Просрочено',fmt(sum(late,'remaining'))],['Поступления за месяц',fmt(monthly)],['Расходы за месяц',fmt(expenses)],['Учтённые вложения инвесторов, нетто*',fmt(investments)],['Предстоящие 30 дней',fmt(sum(future,'remaining'))]].map(x=>`<div class="tile"><div class="muted">${x[0]}</div><strong>${x[1]}</strong></div>`).join('');const row=x=>`<div class="item"><b>${esc(x.customer)}</b> — ${fmt(x.remaining)}<div class="muted">Срок: ${esc(x.due_date)}</div></div>`;$('overdue').innerHTML=late.map(row).join('')||'<div class="empty">Просроченных платежей нет</div>';$('upcoming').innerHTML=future.map(row).join('')||'<div class="empty">Нет предстоящих платежей</div>'; if(!document.getElementById('investorDashboardNote'))$('tiles').insertAdjacentHTML('afterend','<p id="investorDashboardNote" class="muted">* Показаны поступления капитала минус возвраты, без учёта убытков и без гарантии возврата. Суммы общего оборота и отдельных сделок учитываются раздельно.</p>')}
+function addDays(n){const d=new Date();d.setDate(d.getDate()+n);return d.toLocaleDateString('en-CA')}
+const fields={customers:[['full_name','ФИО','text'],['phone','Телефон','tel'],['address','Адрес','text'],['notes','Примечание','text']],products:[['name','Товар','text'],['sku','Артикул','text'],['purchase_price','Закупочная цена','number'],['cash_price','Цена за наличные','number'],['stock_quantity','Количество','number']],investors:[['full_name','Инвестор','text'],['phone','Телефон','tel'],['notes','Примечание','text']],sales:[['customer_id','Покупатель','customers'],['product_id','Товар','products'],['quantity','Количество','number'],['sale_type','Тип продажи','sale_type'],['fixed_total','Фиксированная цена продажи','number'],['initial_payment','Первый взнос / оплата наличными','number'],['sold_at','Дата продажи','date']],installments:[['sale_id','Продажа','sales'],['due_date','Срок платежа','date'],['amount','Сумма по графику','number']],payments:[['sale_id','Продажа','sales'],['amount','Получено','number'],['paid_at','Дата и время','datetime-local'],['notes','Примечание','text']],investor_transactions:[['investor_id','Инвестор','investors'],['investor_deal_id','Конкретная сделка','investor_deals'],['transaction_type','Операция','transaction_type'],['amount','Сумма','number'],['occurred_at','Дата','date'],['notes','Примечание','text']],investor_deals:[['investor_id','Инвестор','investors'],['sale_id','Продажа','sales'],['contract_type','Вид договора','contract_type'],['investor_capital','Капитал инвестора, ₽','number'],['owner_capital','Твой капитал, ₽','number'],['purchase_cost','Себестоимость товара, ₽','number'],['direct_expenses','Расходы по сделке, ₽','number'],['investor_profit_share','Доля инвестора в прибыли, %','number'],['signed_at','Дата договора','date'],['notes','Примечание','text']],expenses:[['description','Назначение расхода','text'],['amount','Сумма','number'],['spent_at','Дата','date']]};
+function options(type){if(type==='contract_type')return [['mudarabah','Мудараба'],['musharakah','Мушарака']];if(type==='sale_type')return [['cash','Наличные'],['installment','Рассрочка']];if(type==='transaction_type')return [['contribution','Вложение'],['return','Возврат вложения'],['profit_distribution','Выплата прибыли']];if(type==='investor_deals')return (data.investor_deals||[]).map(d=>[d.id,`${nameOf('investors',d.investor_id)} — ${nameOf('customers',(data.sales||[]).find(s=>s.id===d.sale_id)?.customer_id)} · ${fmt((data.sales||[]).find(s=>s.id===d.sale_id)?.fixed_total)} `]);return (data[type]||[]).map(x=>[x.id,type==='sales'?`${nameOf('customers',x.customer_id)} — ${fmt(x.fixed_total)} (${x.sold_at})`:x.full_name||x.name])}
+function listing(type){let f=fields[type];const canWrite=['owner','manager','cashier'].includes(role),investRestricted=['investors','investor_transactions'].includes(type)&&role==='cashier';const write=canWrite&&!investRestricted&&(type!=='investor_deals'||role==='owner');const forms=f.map(([key,label,kind])=>{const opts=['customers','products','sales','investors','investor_deals','sale_type','transaction_type','contract_type'].includes(kind);return `<div><label>${label}</label>${opts?`<select name="${key}" ${key==='customer_id'||key==='sale_id'||key==='investor_id'||key==='investor_deal_id'?'required':''}><option value="">Выбрать</option>${options(kind).map(([id,text])=>`<option value="${esc(id)}">${esc(text)}</option>`).join('')}</select>`:`<input name="${key}" type="${kind}" ${kind==='number'?'min="0" step="any"':''} ${['full_name','name','fixed_total','amount','description','due_date','investor_capital','purchase_cost','investor_profit_share'].includes(key)?'required':''}>`}</div>`}).join('');$('content').innerHTML=`<h2>${sections[type]}</h2>${write?`<div class="panel"><h3 id="formTitle">Добавить запись</h3><form id="recordForm" class="two">${forms}<button id="save">Сохранить</button><button type="button" class="secondary" id="cancelEdit">Сбросить</button></form><p class="muted">Каждое движение капитала по конкретному товару связываем с инвестором и сделкой. Для общего оборота используй отдельную вкладку. Цена рассрочки фиксируется; пени, штрафы и проценты не начисляются.</p></div>`:''}<div class="panel"><input id="search" placeholder="Поиск по записям"><div id="records"></div></div>`;const form=$('recordForm');if(form){form.onsubmit=e=>save(e,type);$('cancelEdit').onclick=()=>{form.reset();form.dataset.id='';$('formTitle').textContent='Добавить запись'}}$('search').oninput=()=>rows(type,write);rows(type,write)}
+function rows(type,write){const q=$('search').value.toLowerCase(),items=(data[type]||[]).filter(r=>JSON.stringify(r).toLowerCase().includes(q));$('records').innerHTML=items.length?items.slice().reverse().map(r=>`<div class="item"><div><b>${esc(r.full_name||r.name||r.description||r.due_date||r.paid_at?.slice(0,10)||r.occurred_at||r.sold_at||'Запись')}</b></div><div class="muted">${fields[type].map(([k,label,kind])=>`${label}: ${esc(kind==='customers'?nameOf('customers',r[k]):kind==='investors'?nameOf('investors',r[k]):kind==='investor_deals'?options('investor_deals').find(x=>x[0]===r[k])?.[1]||'—':kind==='products'?nameOf('products',r[k]):kind==='sales'?nameOf('customers',(data.sales||[]).find(s=>s.id===r[k])?.customer_id):r[k])}`).join(' · ')}</div>${write?`<button class="secondary" data-edit="${r.id}">Изменить</button>`:''}</div>`).join(''):'<div class="empty">Записей пока нет</div>';$('records').querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>{const r=(data[type]||[]).find(x=>x.id===b.dataset.edit),form=$('recordForm');form.dataset.id=r.id;fields[type].forEach(([k,,kind])=>{if(form.elements[k])form.elements[k].value=kind==='datetime-local'?(r[k]||'').slice(0,16):r[k]??''});$('formTitle').textContent='Изменить запись';form.scrollIntoView({behavior:'smooth'})})}
+async function save(e,type){e.preventDefault();const form=e.target,record={};for(const [k,,kind] of fields[type]){let v=form.elements[k].value;if(!v&&['notes','phone','address','sku','customer_id','product_id'].includes(k))v=null;if(kind==='number')v=Number(v||0);if(kind==='date'&&!v)v=null;if(kind==='datetime-local'&&v)v=new Date(v).toISOString();record[k]=v}if(type==='investor_transactions'){const d=(data.investor_deals||[]).find(x=>x.id===record.investor_deal_id);if(!d||d.investor_id!==record.investor_id)return msg('Выбери сделку, принадлежащую указанному инвестору',true)}if(type==='investor_deals'){if(record.investor_profit_share<0||record.investor_profit_share>100)return msg('Доля прибыли должна быть от 0 до 100%',true);if(!record.investor_id||!record.sale_id||!record.contract_type)return msg('Выбери инвестора, продажу и вид договора',true);if(!form.dataset.id&&(data.investor_deals||[]).some(x=>x.sale_id===record.sale_id))return msg('Эта продажа уже связана с инвестором',true);if(record.contract_type==='mudarabah'&&record.owner_capital>0)return msg('Если ты тоже вложил капитал, выбери «Мушарака»',true);if(record.contract_type==='musharakah'&&(!record.owner_capital||!record.investor_capital))return msg('В мушараке обе стороны должны внести капитал',true)}if(type==='sales'){if(num(record.initial_payment)>num(record.fixed_total))return msg('Первый взнос не может превышать цену',true);if(record.sale_type==='cash'&&num(record.initial_payment)!==num(record.fixed_total))return msg('Для продажи за наличные оплата должна равняться цене',true)}if(type==='payments'){const s=(data.sales||[]).find(s=>s.id===record.sale_id);if(s&&num(record.amount)>remaining(s)+(form.dataset.id?num((data.payments||[]).find(x=>x.id===form.dataset.id)?.amount):0))return msg('Платёж превышает остаток долга',true)}const btn=$('save');btn.disabled=true;try{const id=form.dataset.id;const query=id?sb.from(type).update(record).eq('id',id):sb.from(type).insert(record);const {error}=await query;if(error)throw error;msg('Запись сохранена');await load();msg('Запись сохранена')}catch(err){msg('Не удалось сохранить: '+err.message,true)}finally{btn.disabled=false}}
+function investorDeals(){
+ listing('investor_deals');$('content').insertAdjacentHTML('afterbegin','<div class="panel"><p><b>Только отдельные товары.</b> Сюда добавляй сделки, профинансированные конкретным инвестором. В общий оборот они <b>не входят</b>. Прибыль по рассрочке — предварительная, пока клиент полностью не оплатил покупку; любые выплаты требуют сверки и согласования.</p></div>');
+ const dlist=data.investor_deals||[];
+ const invs=data.investors||[];
+ const tx=data.investor_transactions||[];
+ const rollup=invs.map(i=>{
+   const t=tx.filter(x=>x.investor_id===i.id);
+   const contributed=sum(t.filter(x=>x.transaction_type==='contribution'),'amount');
+   const returned=sum(t.filter(x=>x.transaction_type==='return'),'amount');
+   const profitPaid=sum(t.filter(x=>x.transaction_type==='profit_distribution'),'amount');
+   const outcome=dlist.filter(d=>d.investor_id===i.id).reduce((a,d)=>{
+     const sale=(data.sales||[]).find(s=>s.id===d.sale_id);
+     if(!sale||paid(sale)+0.01<num(sale.fixed_total))return a;
+     const result=num(sale.fixed_total)-num(d.purchase_cost)-num(d.direct_expenses);
+     if(result>=0)a.positiveProfit+=result*num(d.investor_profit_share)/100;
+     else a.investorLoss+=d.contract_type==='musharakah'?-result*num(d.investor_capital)/Math.max(1,num(d.investor_capital)+num(d.owner_capital)):Math.min(-result,num(d.investor_capital));
+     return a;
+   },{positiveProfit:0,investorLoss:0});
+   const approved=Math.max(0,outcome.positiveProfit-outcome.investorLoss);
+   return {...i,contributed,returned,profitPaid,approved,loss:outcome.investorLoss};
+ });
+ const table=`<div class="panel"><h3>По каждому инвестору</h3><div class="tablewrap"><table><thead><tr><th>Инвестор</th><th>Вложено</th><th>Возврат капитала</th><th>Капитал в работе*</th><th>Прибыль после учёта убытков*</th><th>Прибыль выплачена</th><th>Предварительный остаток**</th></tr></thead><tbody>${rollup.map(r=>`<tr><td>${esc(r.full_name)}</td><td>${fmt(r.contributed)}</td><td>${fmt(r.returned)}</td><td>${fmt(r.contributed-r.returned)}</td><td>${fmt(r.approved)}</td><td>${fmt(r.profitPaid)}</td><td><b>${fmt(r.approved-r.profitPaid)}</b></td></tr>`).join('')||'<tr><td colspan="7">Инвесторов пока нет</td></tr>'}</tbody></table></div><p class="muted">* «Капитал в работе» — движение денег, а не рыночная оценка активов. ** Предварительный остаток — сверка оплаченных сделок с учётом убытков и выплат: перед выплатой нужно подтвердить затраты, возвраты, убытки и прошлые расчёты. Выплата не является гарантированной.</p></div>`;
+ const deals=`<div class="panel"><h3>Результаты сделок</h3><div class="tablewrap"><table><thead><tr><th>Инвестор</th><th>Покупатель / продажа</th><th>Тип</th><th>Стоимость продажи</th><th>Получено</th><th>Расходы с закупкой</th><th>Прибыль / убыток</th><th>Доля инвестора</th><th>Статус</th></tr></thead><tbody>${dlist.map(d=>{
+   const sale=(data.sales||[]).find(s=>s.id===d.sale_id);
+   if(!sale)return `<tr><td>${esc(nameOf('investors',d.investor_id))}</td><td colspan="8">Продажа отсутствует</td></tr>`;
+   const cost=num(d.purchase_cost)+num(d.direct_expenses),price=num(sale.fixed_total),result=price-cost,received=paid(sale),settled=received+0.01>=price;
+   const invPart=result>0?result*num(d.investor_profit_share)/100:0;
+   const investorLoss=result<0?(d.contract_type==='musharakah'?-result*num(d.investor_capital)/Math.max(1,num(d.investor_capital)+num(d.owner_capital)):Math.min(-result,num(d.investor_capital))):0;
+   const underfunded=num(d.investor_capital)+num(d.owner_capital)+0.01<cost;
+   const status=settled?(underfunded?'Требует сверки финансирования':'Полностью оплачена'):'Есть задолженность; прибыль не к выплате';
+   return `<tr><td>${esc(nameOf('investors',d.investor_id))}</td><td>${esc(nameOf('customers',sale.customer_id))}</td><td>${esc(d.contract_type==='mudarabah'?'Мудараба':'Мушарака')}</td><td>${fmt(price)}</td><td>${fmt(received)}</td><td>${fmt(cost)}</td><td class="${result<0?'danger':'success'}">${fmt(result)}</td><td>${result>=0?fmt(invPart):'Убыток: '+fmt(investorLoss)}</td><td>${esc(status)}</td></tr>`;
+ }).join('')||'<tr><td colspan="9">Пока нет связанных с инвесторами сделок</td></tr>'}</tbody></table></div><p class="muted">Доля в прибыли — предварительный расчёт из цены продажи минус себестоимость и прямые расходы. При рассрочке распределяемая прибыль не считается доступной до полной оплаты. Убытки по мударабе и мушараке распределяются по разным правилам; наличие небрежности/нарушения договора требует отдельного решения. Налоги, общий расход бизнеса, возвраты и резервы нужно учитывать отдельно.</p></div>`;
+ $('content').insertAdjacentHTML('afterbegin',table+deals);
+}
+// === Общий оборот: отдельный учёт средств и предварительного распределения ===
+const poolTypes={mudarabah:'Мудараба',musharakah:'Мушарака'};
+const entries={capital_in:'Вложение капитала',capital_out:'Возврат капитала',profit_paid:'Выплата прибыли'};
+function capitalAt(poolId,person,date){return (data.pool_cashflows||[]).filter(x=>x.pool_id===poolId && (x.investor_id||null)===(person||null) && x.effective_date<=date && x.entry_type!=='profit_paid').reduce((s,x)=>s+num(x.amount)*(x.entry_type==='capital_in'?1:-1),0)}
+function capitalWeights(poolId,monthVal){
+ const year=Number(monthVal.slice(0,4)),mn=Number(monthVal.slice(5,7));
+ const last=new Date(Date.UTC(year,mn,0)).getUTCDate();
+ const flows=(data.pool_cashflows||[]).filter(x=>x.pool_id===poolId && x.entry_type!=='profit_paid');
+ const ids=[...new Set(flows.filter(x=>x.investor_id).map(x=>x.investor_id))];
+ const weights={};for(const id of ids)weights[id]=0;
+ let owner=0;
+ for(let d=1;d<=last;d++){
+  const date=monthVal+'-'+String(d).padStart(2,'0');
+  for(const id of ids)weights[id]+=Math.max(0,capitalAt(poolId,id,date));
+  owner+=Math.max(0,capitalAt(poolId,null,date));
+ }
+ return {weights,owner,dayCount:last,totalInvestor:Object.values(weights).reduce((a,b)=>a+b,0)};
+}
+function analysePool(pool){
+ const months=(data.pool_months||[]).filter(x=>x.pool_id===pool.id).slice().sort((a,b)=>a.period_month.localeCompare(b.period_month));
+ const flows=(data.pool_cashflows||[]).filter(x=>x.pool_id===pool.id);
+ const investors=[...new Set(flows.filter(x=>x.investor_id).map(x=>x.investor_id))];
+ const people=Object.fromEntries(investors.map(id=>[id,{id,invested:0,returned:0,profitPaid:0,profitEstimated:0,lossEstimated:0}]));
+ for(const f of flows){if(!f.investor_id)continue;const p=people[f.investor_id];if(!p)continue;if(f.entry_type==='capital_in')p.invested+=num(f.amount);else if(f.entry_type==='capital_out')p.returned+=num(f.amount);else if(f.entry_type==='profit_paid')p.profitPaid+=num(f.amount)}
+ let carry=0,ownerProfit=0,ownerLoss=0;
+ const results=months.map(m=>{
+  const ym=m.period_month.slice(0,7),w=capitalWeights(pool.id,ym);
+  const raw=num(m.gross_revenue)-num(m.sold_goods_cost)-num(m.operating_expenses)-num(m.other_losses);
+  const previousCarry=carry;
+  const afterPreviousLoss=raw>0?Math.max(0,raw-carry):0;
+  if(raw<0)carry+=-raw;else carry=Math.max(0,carry-raw);
+  const share=num(m.profit_share_pct)/100;
+  const issue=[];
+  if(w.totalInvestor<=0)issue.push('Нет вложенного капитала инвесторов');
+  if(pool.contract_type==='musharakah'&&w.owner<=0)issue.push('В мушараке не указан капитал магазина');
+  if(pool.contract_type==='mudarabah'&&w.owner>0)issue.push('Управляющий вложил капитал: проверь вид договора');
+  if(months.length>1 && flows.some(f=>f.effective_date>=ym+'-01'&&f.effective_date<=ym+'-'+String(w.dayCount).padStart(2,'0')&&f.entry_type!=='profit_paid'))issue.push('Изменение капитала в течение месяца: требуется сверка соглашения');
+  const totalForLoss=w.totalInvestor+(pool.contract_type==='musharakah'?w.owner:0);
+  const byInvestor=[];
+  for(const id of investors){
+   const weight=w.weights[id]||0;
+   const earned=afterPreviousLoss>0&&w.totalInvestor>0?afterPreviousLoss*share*weight/w.totalInvestor:0;
+   const lost=raw<0&&totalForLoss>0?-raw*weight/totalForLoss:0;
+   people[id].profitEstimated+=earned;
+   people[id].lossEstimated+=lost;
+   if(weight>0||earned||lost)byInvestor.push({id,earned,lost});
+  }
+  const mine=afterPreviousLoss>0&&w.totalInvestor>0?afterPreviousLoss*(1-share):0;
+  const myLoss=raw<0&&totalForLoss>0?(pool.contract_type==='musharakah'?-raw*w.owner/totalForLoss:0):0;
+  ownerProfit+=mine;ownerLoss+=myLoss;
+  if(raw<0&&totalForLoss<=0)issue.push('Нет капитала для распределения убытка');
+  return {m,ym,raw,afterPreviousLoss,previousCarry,carry,byInvestor,mine,myLoss,issue};
+ });
+ return {pool,people:Object.values(people),results,ownerProfit,ownerLoss,carry};
+}
+function poolSelect(name,label,opts,selected='',allowBlank=false,help=''){
+ return `<div><label>${label}</label><select name="${name}" ${allowBlank?'':'required'}>${allowBlank?'<option value="">Средства магазина (владелец)</option>':'<option value="">Выбери</option>'}${opts.map(([value,title])=>`<option value="${esc(value)}" ${value===selected?'selected':''}>${esc(title)}</option>`).join('')}</select>${help?`<p class="muted">${esc(help)}</p>`:''}</div>`
+}
+function poolPage(){
+ const pools=data.investment_pools||[],cash=data.pool_cashflows||[],months=data.pool_months||[];
+ const poolOptions=pools.map(p=>[p.id,p.name+' · '+(poolTypes[p.contract_type]||p.contract_type)]);
+ const investorOptions=(data.investors||[]).map(i=>[i.id,i.full_name]);
+ $('content').innerHTML=`<h2>Общий оборот · инвестиционные пулы</h2>
+ <div class="panel"><p><b>Два способа инвестирования не смешиваем.</b> В «Прибыли инвесторов» — отдельный товар. Здесь — общий оборот. Каждый пул имеет свой согласованный договор, движения капитала и месячный результат.</p><p class="muted">Доля инвесторов — процент от <b>фактической прибыли пула</b>, а не от вложенной суммы. Внутри группы инвесторов распределяем предварительно пропорционально капиталу × дням участия. Метод должен быть согласован всеми участниками до использования. Расчёты справочные и не являются разрешением на выплату. Никаких пеней, процентов или гарантированного дохода.</p></div>
+ <div class="panel"><h3>1. Создать общий фонд / пул</h3><form id="poolNew" class="two">
+ <div><label>Название</label><input name="name" required maxlength="100" placeholder="Например: Общий оборот магазина"></div>
+ ${poolSelect('contract_type','Тип договора',[['mudarabah','Мудараба — капитал инвесторов'],['musharakah','Мушарака — совместный капитал']])}
+ <div><label>Доля прибыли всей группы инвесторов, %</label><input name="investor_profit_share" type="number" required min="0" max="100" step="0.01" placeholder="Например: 60"></div>
+ <div><label>Условия соглашения</label><input name="notes" placeholder="Порядок расчёта, правила расходов и убытков"></div>
+ <button>Создать пул</button></form></div>
+ ${pools.length?`<div class="panel"><h3>Созданные пулы</h3>${pools.map(p=>`<div class="item"><b>${esc(p.name)}</b><div class="muted">${esc(poolTypes[p.contract_type])} · Группе инвесторов: ${num(p.investor_profit_share)}% прибыли · Остальное управляющему/магазину по договору</div></div>`).join('')}</div>`:''}
+ <div class="panel"><h3>2. Движение капитала и фактические выплаты</h3><form id="poolFlow" class="two">
+ ${poolSelect('pool_id','Пул',poolOptions)}
+ ${poolSelect('investor_id','Кто внёс / получил средства',investorOptions,'',true,'Пустое значение — капитал магазина. Для мударабы средства магазина не указываются.')}
+ ${poolSelect('entry_type','Тип операции',[['capital_in','Вложение капитала'],['capital_out','Возврат капитала'],['profit_paid','Фактическая выплата прибыли']])}
+ <div><label>Сумма, ₽</label><input name="amount" type="number" min="0.01" step="0.01" required></div>
+ <div><label>Дата операции</label><input name="effective_date" type="date" value="${today()}" required></div>
+ <div><label>Комментарий</label><input name="notes" placeholder="Основание / номер документа"></div>
+ <button ${pools.length?'':'disabled'}>Записать движение</button></form><p class="muted">Деньги инвестора ≠ прибыль. Возврат капитала и выплата прибыли — разные операции. Записи движения нельзя редактировать или удалять через сайт: ошибка исправляется отдельным документом и сверкой.</p></div>
+ <div class="panel"><h3>3. Результат торговли за месяц</h3><form id="poolMonth" class="two">
+ ${poolSelect('pool_id','Пул',poolOptions)}
+ <div><label>Месяц</label><input name="period_month" type="month" value="${month()}" required></div>
+ <div><label>Выручка от завершённых и оплаченных продаж пула, ₽</label><input name="gross_revenue" type="number" required min="0" step="0.01" value="0"></div>
+ <div><label>Себестоимость проданного товара, ₽</label><input name="sold_goods_cost" type="number" required min="0" step="0.01" value="0"></div>
+ <div><label>Расходы пула, ₽</label><input name="operating_expenses" type="number" required min="0" step="0.01" value="0"></div>
+ <div><label>Списания и прочие подтверждённые убытки, ₽</label><input name="other_losses" type="number" required min="0" step="0.01" value="0"></div>
+ <div><label>Согласованная на этот период доля прибыли инвесторов, %</label><input name="profit_share_pct" type="number" required min="0" max="100" step="0.01" value="60"></div>
+ <div><label>Примечание</label><input name="notes" placeholder="Основание, акты сверки"></div>
+ <button ${pools.length?'':'disabled'}>Сохранить результат</button><button type="button" class="secondary" id="poolMonthClear">Очистить</button>
+ </form><p class="muted">В отчёт не включай отдельно финансируемые сделки из «Прибыли инвесторов». В расходы — только относящиеся к пулу затраты. Закупка непроданного товара не является себестоимостью продаж. Дебиторскую задолженность и неисполненные рассрочки отражай отдельно, не выдавая их за поступившие деньги.</p></div>
+ <div class="panel"><h3>4. Предварительный расчёт по пулам</h3><div id="poolResults"></div></div>
+ <div class="panel"><h3>Журнал движений пула</h3><div class="tablewrap"><table><thead><tr><th>Дата</th><th>Пул</th><th>Кто</th><th>Операция</th><th>Сумма</th><th>Примечание</th></tr></thead><tbody>${cash.slice().sort((a,b)=>b.effective_date.localeCompare(a.effective_date)).map(c=>`<tr><td>${esc(c.effective_date)}</td><td>${esc(nameOf('investment_pools',c.pool_id))}</td><td>${c.investor_id?esc(nameOf('investors',c.investor_id)):'Магазин'}</td><td>${esc(entries[c.entry_type]||c.entry_type)}</td><td>${fmt(c.amount)}</td><td>${esc(c.notes||'')}</td></tr>`).join('')||'<tr><td colspan="6">Нет операций</td></tr>'}</tbody></table></div></div>`;
+ $('poolNew').onsubmit=poolNew;
+ $('poolFlow').onsubmit=poolFlowSave;
+ $('poolMonth').onsubmit=poolMonthSave;
+ $('poolMonthClear').onclick=()=>{const f=$('poolMonth');f.reset();f.dataset.id='';f.querySelector('button:not(.secondary)').textContent='Сохранить результат'};
+ if(pools.length){$('poolMonth').elements.pool_id.onchange=()=>{const p=pools.find(x=>x.id===$('poolMonth').elements.pool_id.value);if(p)$('poolMonth').elements.profit_share_pct.value=p.investor_profit_share};if(pools.length===1)$('poolMonth').elements.pool_id.value=pools[0].id;$('poolMonth').elements.pool_id.onchange();}
+ const output=pools.map(p=>{
+  const calc=analysePool(p);
+  const investorRows=calc.people.map(x=>`<tr><td>${esc(nameOf('investors',x.id))}</td><td>${fmt(x.invested-x.returned)}</td><td>${fmt(x.profitEstimated)}</td><td>${fmt(x.lossEstimated)}</td><td>${fmt(x.profitPaid)}</td><td>${fmt(x.profitEstimated-x.profitPaid)}</td></tr>`).join('')||'<tr><td colspan="6">Сначала внеси участников и капитал</td></tr>';
+  const monthRows=calc.results.map(r=>`<tr><td>${esc(r.ym)}</td><td>${fmt(r.raw)}</td><td>${fmt(r.previousCarry)}</td><td>${fmt(r.afterPreviousLoss)}</td><td>${fmt(r.carry)}</td><td>${esc(r.issue.join('; ')||'Требует подтверждения')}</td><td><button class="secondary" data-month-edit="${r.m.id}">Изменить</button></td></tr>`).join('')||'<tr><td colspan="7">Пока нет отчётов</td></tr>';
+  return `<h3>${esc(p.name)} <small class="muted">${esc(poolTypes[p.contract_type])}</small></h3><div class="tiles">${[['Предварительная прибыль магазина',calc.ownerProfit],['Доля убытков магазина',calc.ownerLoss],['Непокрытый убыток пула',calc.carry]].map(([s,v])=>`<div class="tile"><span class="muted">${s}</span><strong>${fmt(v)}</strong></div>`).join('')}</div><h4>По инвесторам</h4><div class="tablewrap"><table><thead><tr><th>Инвестор</th><th>Внесённый капитал минус возвраты*</th><th>Расчётная доля прибыли</th><th>Доля убытков</th><th>Уже выплачено</th><th>Предварительный остаток**</th></tr></thead><tbody>${investorRows}</tbody></table></div><h4>Отчётные месяцы</h4><div class="tablewrap"><table><thead><tr><th>Месяц</th><th>Результат</th><th>Убытки прошлых периодов</th><th>Результат после покрытия</th><th>Переносимый убыток</th><th>Проверка</th><th></th></tr></thead><tbody>${monthRows}</tbody></table></div><p class="muted">* До вычета отражённых убытков: это движение денег, а не гарантированный долг магазина. ** Не сумма к автоматической выплате; требуется закрытие месяца, сверка всех активов, обязательств и ликвидности, подтверждение распределения участниками.</p>`;
+ }).join('');
+ $('poolResults').innerHTML=output||'<div class="empty">Начни с создания инвестиционного пула</div>';
+ $('poolResults').querySelectorAll('[data-month-edit]').forEach(btn=>btn.onclick=()=>{
+  const m=months.find(x=>x.id===btn.dataset.monthEdit);if(!m)return;const f=$('poolMonth');f.dataset.id=m.id;
+  ['pool_id','gross_revenue','sold_goods_cost','operating_expenses','other_losses','profit_share_pct','notes'].forEach(k=>f.elements[k].value=m[k]??'');
+  f.elements.period_month.value=m.period_month.slice(0,7);f.querySelector('button:not(.secondary)').textContent='Обновить месяц';f.scrollIntoView({behavior:'smooth'});
+ });
+}
+async function poolInsert(table,record,button,id=''){
+ button.disabled=true;
+ try{
+  const {error}=id?await sb.from(table).update(record).eq('id',id):await sb.from(table).insert(record);
+  if(error)throw error;await load();msg('Сохранено в Sayf.finance');return true;
+ }catch(e){msg('Не удалось сохранить: '+e.message,true);return false}
+ finally{button.disabled=false}
+}
+async function poolNew(e){e.preventDefault();const f=e.target;
+ const record={name:f.elements.name.value.trim(),contract_type:f.elements.contract_type.value,investor_profit_share:Number(f.elements.investor_profit_share.value),notes:f.elements.notes.value.trim()||null};
+ if(!record.name||!record.contract_type||record.investor_profit_share<0||record.investor_profit_share>100)return msg('Проверь параметры договора',true);
+ await poolInsert('investment_pools',record,f.querySelector('button'));
+}
+async function poolFlowSave(e){e.preventDefault();const f=e.target;
+ const record={pool_id:f.elements.pool_id.value,investor_id:f.elements.investor_id.value||null,entry_type:f.elements.entry_type.value,amount:Number(f.elements.amount.value),effective_date:f.elements.effective_date.value,notes:f.elements.notes.value.trim()||null};
+ const p=(data.investment_pools||[]).find(x=>x.id===record.pool_id);
+ if(!p||!(record.amount>0)||!record.effective_date)return msg('Проверь сумму, дату и пул',true);
+ if(!record.investor_id&&p.contract_type==='mudarabah')return msg('В мударабе магазин не вносит собственный капитал. Используй отдельную мушараку, если у магазина есть доля капитала.',true);
+ if(!record.investor_id&&record.entry_type==='profit_paid')return msg('Выплата инвесторской прибыли должна быть привязана к инвестору',true);
+ if(record.entry_type==='capital_out'&&record.amount>capitalAt(record.pool_id,record.investor_id,record.effective_date)+0.001)return msg('Нельзя вернуть больше записанного капитала на эту дату',true);
+ if(record.entry_type==='profit_paid'&&!window.confirm('Это запись ФАКТИЧЕСКОЙ выплаты, а не автоматическое начисление. Сверены результат торговли, убытки и договор?'))return;
+ if(await poolInsert('pool_cashflows',record,f.querySelector('button')))f.reset();
+}
+async function poolMonthSave(e){e.preventDefault();const f=e.target,ym=f.elements.period_month.value;
+ const record={pool_id:f.elements.pool_id.value,period_month:ym+'-01',gross_revenue:Number(f.elements.gross_revenue.value),sold_goods_cost:Number(f.elements.sold_goods_cost.value),operating_expenses:Number(f.elements.operating_expenses.value),other_losses:Number(f.elements.other_losses.value),profit_share_pct:Number(f.elements.profit_share_pct.value),notes:f.elements.notes.value.trim()||null};
+ const pool=(data.investment_pools||[]).find(x=>x.id===record.pool_id);
+ if(!pool||!/^\d{4}-\d{2}$/.test(ym))return msg('Выбери пул и месяц',true);
+ if([record.gross_revenue,record.sold_goods_cost,record.operating_expenses,record.other_losses].some(v=>!Number.isFinite(v)||v<0))return msg('Расходы и выручка должны быть неотрицательными',true);
+ if(record.profit_share_pct<0||record.profit_share_pct>100)return msg('Доля прибыли должна быть от 0 до 100%',true);
+ if(!f.dataset.id&&(data.pool_months||[]).some(x=>x.pool_id===record.pool_id&&x.period_month===record.period_month))return msg('Такой месяц уже существует. Используй «Изменить»',true);
+ if(await poolInsert('pool_months',record,f.querySelector('button'),f.dataset.id||'')){f.dataset.id=''}
+}
+
+function reports(){const m=month(),payments=sum((data.payments||[]).filter(x=>x.paid_at?.startsWith(m)),'amount'),down=sum((data.sales||[]).filter(x=>x.sold_at?.startsWith(m)),'initial_payment'),expense=sum((data.expenses||[]).filter(x=>x.spent_at?.startsWith(m)),'amount'),sold=sum((data.sales||[]).filter(x=>x.sold_at?.startsWith(m)),'fixed_total');$('content').innerHTML=`<h2>Отчёт за ${m}</h2><div class="tiles">${[['Продажи по договорам',sold],['Получено от покупателей',payments+down],['Расходы',expense],['Денежный поток от покупателей минус расходы',payments+down-expense]].map(x=>`<div class="tile"><div class="muted">${x[0]}</div><strong>${fmt(x[1])}</strong></div>`).join('')}</div><div class="panel"><p class="muted">Денежный поток не равен чистой прибыли. Для расчёта прибыли нужны себестоимость проданных товаров, закупки, возвраты и распределение средств инвесторов.</p></div>`}
+let authListenerReady=false;
+function attachAuth(){
+ if(!sb||authListenerReady)return;
+ authListenerReady=true;
+ sb.auth.onAuthStateChange((event)=>{
+  if(event==='PASSWORD_RECOVERY') { $('newPasswordSection').classList.remove('hide'); $('auth').classList.add('hide'); }
+  else setTimeout(()=>updateAuth().catch(e=>msg('Ошибка кабинета: '+e.message,true)),0);
+ });
+}
+async function ensureClient(){
+ if(sb)return sb;
+ const sources=['https://unpkg.com/@supabase/supabase-js@2/dist/umd/supabase.js','https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js'];
+ for(const src of sources){
+  try{await Promise.race([new Promise((resolve,reject)=>{
+   const tag=document.createElement('script');tag.src=src;
+   tag.onload=resolve;tag.onerror=()=>reject(new Error('Не удалось загрузить '+src));
+   document.head.appendChild(tag);
+  }),new Promise((_,reject)=>setTimeout(()=>reject(new Error('Загрузка библиотеки заняла более 9 секунд')),9000))]);}catch(e){}
+  if(window.supabase?.createClient){sb=window.supabase.createClient(URL,KEY);attachAuth();return sb;}
+ }
+ return null;
+}
+$('login').onsubmit=async e=>{e.preventDefault();clearMsg();const button=$('login').querySelector('button');const email=$('email').value.trim(),password=$('password').value; if(!sb){msg('Загружаем систему входа…');await ensureClient();if(!sb){msg('Не удалось загрузить систему входа. Попробуйте другую сеть или браузер. Для проверки нажмите «Проверить соединение».',true);return}}button.disabled=true;button.textContent='Проверяем вход…';msg('Соединяемся с сервером…');try{const result=await Promise.race([sb.auth.signInWithPassword({email,password}),new Promise((_,reject)=>setTimeout(()=>reject(new Error('Сервер не ответил за 20 секунд. Проверьте соединение.')),20000))]);if(result.error){msg('Ошибка входа: '+result.error.message,true);return}msg('Вход выполнен. Загружаем кабинет…');await updateAuth()}catch(err){msg('Не удалось войти: '+(err?.message||String(err)),true)}finally{button.disabled=false;button.textContent='Войти'}};$('logout').onclick=()=>sb.auth.signOut();$('refresh').onclick=load;
+async function updateAuth(){if(!sb){msg('Ошибка подключения: библиотека Supabase не загрузилась. Обновите страницу.',true);return}let s;try{const result=await sb.auth.getSession();if(result.error)throw result.error;s=result.data.session}catch(e){msg('Ошибка проверки сессии: '+e.message,true);return}session=s;$('auth').classList.toggle('hide',!!s);$('app').classList.toggle('hide',!s);$('logout').classList.toggle('hide',!s);if(!s){data={};return}const {data:staff,error}=await sb.from('staff').select('role,full_name,active').eq('user_id',s.user.id).maybeSingle();if(error||!staff||!staff.active){$('app').classList.add('hide');$('auth').classList.remove('hide');msg('Сервер принял вход, но доступ к кабинету не открыт: '+(error?.message||'не найден активный сотрудник с нужной ролью'),true);return}role=staff.role;$('who').textContent=(staff.full_name||s.user.email)+' · '+({owner:'Владелец',manager:'Менеджер',cashier:'Кассир'}[role]||role);await load()}
+$('checkConnection').onclick=async ()=>{
+ msg('Проверяем доступ к серверу…');
+ try{const res=await Promise.race([fetch(URL+'/auth/v1/health',{headers:{apikey:KEY}}),new Promise((_,reject)=>setTimeout(()=>reject(new Error('Сервер не ответил за 10 секунд')),10000))]);
+  if(!res.ok)throw new Error('HTTP '+res.status);
+  msg('Сервер Supabase отвечает. Если не получается войти, проверьте пароль или восстановите его.');
+ }catch(e){msg('Нет связи с сервером: '+e.message,true)}
+};
+$('resetPassword').onclick=async ()=>{
+ const email=$('email').value.trim();
+ if(!email||!$('email').checkValidity())return msg('Введите ваш email в поле выше, затем нажмите «Забыли пароль?»',true);
+ const btn=$('resetPassword');btn.disabled=true;msg('Отправляем запрос на восстановление…');
+ try{const redirect=location.origin+location.pathname;
+  const res=await fetch(URL+'/auth/v1/recover?redirect_to='+encodeURIComponent(redirect),{method:'POST',headers:{apikey:KEY,'Content-Type':'application/json'},body:JSON.stringify({email})});
+  const body=await res.json().catch(()=>({}));
+  if(!res.ok)throw new Error(body.msg||body.message||body.error_description||'HTTP '+res.status);
+  msg('Запрос принят. Если email зарегистрирован, проверьте почту и папку «Спам».');
+ }catch(e){msg('Ошибка восстановления: '+e.message,true)}
+ finally{btn.disabled=false}
+};
+$('passwordUpdate').onsubmit=async e=>{
+ e.preventDefault();const pwd=$('newPassword').value;
+ if(pwd.length<8)return msg('Новый пароль должен содержать не менее 8 символов.',true);
+ if(!sb)return msg('Система входа не готова.',true);
+ const btn=$('passwordUpdate').querySelector('button');btn.disabled=true;
+ try{const {error}=await sb.auth.updateUser({password:pwd});if(error)throw error;
+  $('newPasswordSection').classList.add('hide');$('newPassword').value='';msg('Пароль обновлён.');await updateAuth();
+ }catch(err){msg('Не удалось сменить пароль: '+err.message,true)}finally{btn.disabled=false}
+};
+if(sb){attachAuth();updateAuth().catch(e=>msg('Ошибка запуска: '+e.message,true))}else{msg('Система входа не загрузилась. Нажмите «Войти» для повторной попытки или «Проверить соединение».',true)}
+</script></body></html>
